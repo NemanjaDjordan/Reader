@@ -2,6 +2,7 @@ mod library;
 #[cfg(citac_qt_epub)]
 mod qt_epub;
 mod reader;
+mod sort;
 mod thumbnail;
 
 use std::{

@@ -7,6 +7,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+use crate::sort::natural_cmp;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
@@ -450,7 +451,9 @@ impl LibraryDb {
                 thumbnail_path: None,
             })
         })?;
-        rows.collect()
+        let mut folders: Vec<_> = rows.collect::<Result<_>>()?;
+        folders.sort_by(|left, right| natural_cmp(&left.title, &right.title));
+        Ok(folders)
     }
 
     pub fn favorite_items(&self) -> Result<Vec<LibraryItem>> {
@@ -458,10 +461,7 @@ impl LibraryDb {
     }
 
     pub fn reading_items(&self) -> Result<Vec<LibraryItem>> {
-        self.query_titles(
-            "WHERE COALESCE(rs.is_reading, 0) = 1 ORDER BY rs.progress_updated_at DESC",
-            [],
-        )
+        self.query_titles("WHERE COALESCE(rs.is_reading, 0) = 1", [])
     }
 
     pub fn search_items(&self, query: &str) -> Result<Vec<LibraryItem>> {
@@ -516,7 +516,9 @@ impl LibraryDb {
                 thumbnail_path: row.get(6)?,
             })
         })?;
-        rows.collect()
+        let mut titles: Vec<_> = rows.collect::<Result<_>>()?;
+        titles.sort_by(|left, right| natural_cmp(&left.title, &right.title));
+        Ok(titles)
     }
 
     pub fn folder_name(&self, folder_id: i64) -> Result<Option<String>> {
