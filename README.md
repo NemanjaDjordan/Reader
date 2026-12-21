@@ -22,6 +22,24 @@ translations, and new features.
 
 PDF is not currently supported.
 
+## What's new in 0.14.0
+
+A redesigned library and full-screen reader on all three platforms: adaptive
+cover grid, "Continue reading", swipe and tap page turning, pinch and
+double-tap zoom, a page slider, and Back button and keyboard support. See
+[CHANGELOG.md](CHANGELOG.md) for the full list.
+
+## Controls
+
+| Action | Touch | Desktop |
+|---|---|---|
+| Next or previous page | Tap a side or swipe | Arrows, Page Up/Down, Space |
+| Show or hide controls | Tap the middle | Click the middle |
+| Zoom | Pinch or double-tap | Ctrl + wheel, double-click |
+| Title options | Long-press | Right click or "⋮" |
+| Back | Back button or gesture | Esc |
+| Full screen | Always on Android | F |
+
 ## Technology
 
 - Rust 2024 edition

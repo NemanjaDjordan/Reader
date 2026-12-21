@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="rs.citac.reader"
-    android:versionCode="1300"
-    android:versionName="0.13.0">
+    android:versionCode="1400"
+    android:versionName="0.14.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <application android:label="Reader" android:icon="@drawable/app_icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" android:hasCode="true" android:extractNativeLibs="true">
         <activity android:name="rs.citac.reader.CitacActivity" android:exported="true" android:configChanges="orientation|keyboardHidden|screenSize">
