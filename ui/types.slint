@@ -1,0 +1,40 @@
+export struct LibraryEntry {
+    entry-id: string,
+    title: string,
+    subtitle: string,
+    badge: string,
+    accent: color,
+    entry-kind: int,
+    favorite: bool,
+    selected: bool,
+    cover: image,
+    has-cover: bool,
+    // Negativna vrijednost znači da čitanje nije počelo.
+    progress: float,
+}
+
+export struct LibraryRow {
+    entries: [LibraryEntry],
+}
+
+export struct ReaderPage {
+    heading: string,
+    body: string,
+    locator: string,
+    progress: float,
+}
+
+export struct ReaderBlock {
+    text: string,
+    picture: image,
+    is-image: bool,
+    aspect-ratio: float,
+    pixel-width: float,
+    pixel-height: float,
+}
+
+export struct ReaderToolItem {
+    label: string,
+    detail: string,
+    page-index: int,
+}

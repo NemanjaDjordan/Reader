@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
 };
@@ -195,6 +195,9 @@ impl ReaderBackend {
     }
 }
 
+// Broj kolona mreže javlja UI; redovi modela se prave prema njemu.
+static GRID_COLUMNS: AtomicUsize = AtomicUsize::new(2);
+
 fn ui_entry(item: LibraryItem, selected: bool) -> LibraryEntry {
     let accent = match item.kind {
         ItemKind::Folder => Color::from_rgb_u8(71, 89, 168),
@@ -231,18 +234,18 @@ fn ui_entry(item: LibraryItem, selected: bool) -> LibraryEntry {
         selected,
         cover: cover.unwrap_or_default(),
         has_cover,
+        progress: item.progress.map_or(-1.0, |progress| progress as f32),
     }
 }
 
 fn library_rows(entries: Vec<LibraryEntry>) -> ModelRc<LibraryRow> {
-    let mut rows = Vec::with_capacity(entries.len().div_ceil(2));
-    for pair in entries.chunks(2) {
-        rows.push(LibraryRow {
-            first: pair[0].clone(),
-            second: pair.get(1).cloned().unwrap_or_else(|| pair[0].clone()),
-            has_second: pair.len() == 2,
-        });
-    }
+    let columns = GRID_COLUMNS.load(Ordering::Relaxed).max(1);
+    let rows = entries
+        .chunks(columns)
+        .map(|chunk| LibraryRow {
+            entries: ModelRc::new(VecModel::from(chunk.to_vec())),
+        })
+        .collect::<Vec<_>>();
     ModelRc::new(VecModel::from(rows))
 }
 
@@ -279,8 +282,18 @@ fn refresh_models(
     app.set_library_items(ui_model(database.root_items()?));
     app.set_favorite_items(ui_model(database.favorite_items()?));
     app.set_reading_items(ui_model(database.reading_items()?));
+    refresh_continue(app, database)?;
     if let Some(folder_id) = current_folder {
         app.set_folder_items(ui_model(database.folder_items(folder_id)?));
+    }
+    Ok(())
+}
+
+fn refresh_continue(app: &AppWindow, database: &LibraryDb) -> rusqlite::Result<()> {
+    let entry = database.last_read_item()?.map(|item| ui_entry(item, false));
+    app.set_has_continue(entry.is_some());
+    if let Some(entry) = entry {
+        app.set_continue_entry(entry);
     }
     Ok(())
 }
@@ -703,6 +716,7 @@ fn load_reader_in_background(
                     app.set_reader_fixed_page(fixed_page);
                     app.set_reader_is_comic(matches!(source.format.as_str(), "CBZ" | "CBR"));
                     app.set_reader_index(index as i32);
+                    app.set_reader_page_serial(app.get_reader_page_serial() + 1);
                     app.set_reader_loading(false);
                     app.set_reader_message(String::new().into());
                     if let Some(page) = current {
@@ -792,6 +806,7 @@ fn load_reader_page_in_background(
                 Ok((blocks, secondary_blocks)) => {
                     app.set_reader_blocks(reader_blocks_ui_model(blocks));
                     app.set_reader_secondary_blocks(reader_blocks_ui_model(secondary_blocks));
+                    app.set_reader_page_serial(app.get_reader_page_serial() + 1);
                     app.set_reader_loading(false);
                     app.set_reader_message(String::new().into());
                     app.invoke_reader_page_changed(
@@ -906,6 +921,7 @@ fn run_app(data_directory: PathBuf) -> Result<(), Box<dyn Error>> {
     if mobile_preview {
         app.window().set_size(slint::PhysicalSize::new(360, 800));
     }
+    GRID_COLUMNS.store(app.get_grid_columns().max(1) as usize, Ordering::Relaxed);
     refresh_models(&app, &database, None)?;
 
     let database = Rc::new(RefCell::new(database));
@@ -998,7 +1014,7 @@ fn run_app(data_directory: PathBuf) -> Result<(), Box<dyn Error>> {
                 .filter(|page| *page > 0 && *page <= page_count)
                 .map(|page| page - 1)
             else {
-                app.set_reader_message(format!("Unesi broj od 1 do {page_count}.").into());
+                app.set_reader_message(format!("Enter a number from 1 to {page_count}.").into());
                 return;
             };
             if index == app.get_reader_index() as usize {
@@ -1027,6 +1043,7 @@ fn run_app(data_directory: PathBuf) -> Result<(), Box<dyn Error>> {
                 if let Ok(items) = database.reading_items() {
                     app.set_reading_items(ui_model(items));
                 }
+                let _ = refresh_continue(&app, &database);
                 if let Some(active) = reader_session
                     .lock()
                     .ok()
@@ -1293,6 +1310,34 @@ fn run_app(data_directory: PathBuf) -> Result<(), Box<dyn Error>> {
             match database.borrow().search_items(query.as_str()) {
                 Ok(items) => app.set_search_items(ui_model(items)),
                 Err(error) => app.set_status_message(format!("Search failed: {error}").into()),
+            }
+        });
+    }
+
+    {
+        let weak_app = app.as_weak();
+        let database = Rc::clone(&database);
+        let folder_stack = Rc::clone(&folder_stack);
+        let selection = Rc::clone(&selection);
+        app.on_grid_columns_changed(move |columns| {
+            let Some(app) = weak_app.upgrade() else {
+                return;
+            };
+            GRID_COLUMNS.store(columns.max(1) as usize, Ordering::Relaxed);
+            let database = database.borrow();
+            let current_folder = folder_stack.borrow().last().copied();
+            let result = refresh_models(&app, &database, current_folder)
+                .and_then(|()| {
+                    refresh_library_context(&app, &database, current_folder, &selection.borrow())
+                })
+                .and_then(|()| {
+                    app.set_search_items(ui_model(
+                        database.search_items(app.get_search_query().as_str())?,
+                    ));
+                    Ok(())
+                });
+            if let Err(error) = result {
+                eprintln!("Could not rebuild the grid: {error}");
             }
         });
     }

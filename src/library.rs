@@ -464,6 +464,16 @@ impl LibraryDb {
         self.query_titles("WHERE COALESCE(rs.is_reading, 0) = 1", [])
     }
 
+    pub fn last_read_item(&self) -> Result<Option<LibraryItem>> {
+        Ok(self
+            .query_titles(
+                "WHERE COALESCE(rs.is_reading, 0) = 1
+                 ORDER BY rs.progress_updated_at DESC LIMIT 1",
+                [],
+            )?
+            .pop())
+    }
+
     pub fn search_items(&self, query: &str) -> Result<Vec<LibraryItem>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {

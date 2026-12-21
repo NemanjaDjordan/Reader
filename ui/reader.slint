@@ -1,0 +1,863 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ReaderBlock, ReaderPage, ReaderToolItem } from "types.slint";
+import { ActionRow, IconButton, PillButton, Sheet } from "widgets.slint";
+
+component ContentBlock inherits Rectangle {
+    in property <ReaderBlock> block;
+    in property <float> font-size;
+    in property <float> line-spacing;
+    in property <color> text-color;
+
+    height: block.is-image
+        ? min(560px, max(180px, self.width / max(0.2, block.aspect-ratio)))
+        : paragraph.preferred-height + 14px;
+
+    if block.is-image: Image {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        source: block.picture;
+        image-fit: contain;
+    }
+
+    paragraph := Text {
+        x: 4px;
+        y: 7px;
+        width: parent.width - 8px;
+        text: block.is-image ? "" : block.text;
+        color: root.text-color;
+        font-size: root.font-size * 1px;
+        line-height-factor: root.line-spacing;
+        wrap: word-wrap;
+    }
+}
+
+// Jedan red podešavanja: naziv, vrijednost i dugmad −/+.
+component Stepper inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    callback less;
+    callback more;
+    height: 56px;
+
+    Text {
+        x: 12px;
+        width: parent.width - 190px;
+        height: parent.height;
+        text: root.label;
+        color: Theme.text;
+        font-size: 15px;
+        vertical-alignment: center;
+    }
+    PillButton {
+        x: parent.width - 172px;
+        y: 4px;
+        width: 48px;
+        label: "−";
+        clicked => { root.less(); }
+    }
+    Text {
+        x: parent.width - 120px;
+        width: 56px;
+        height: parent.height;
+        text: root.value;
+        color: Theme.text-dim;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    PillButton {
+        x: parent.width - 60px;
+        y: 4px;
+        width: 48px;
+        label: "+";
+        clicked => { root.more(); }
+    }
+}
+
+export component ReaderScreen inherits Rectangle {
+    in property <string> book-title;
+    in property <[ReaderPage]> pages;
+    in property <[ReaderBlock]> blocks;
+    in property <[ReaderBlock]> secondary-blocks;
+    in property <[ReaderToolItem]> toc-items;
+    in property <[ReaderToolItem]> search-items;
+    in property <[ReaderToolItem]> bookmark-items;
+    in property <int> page-serial;
+    in property <bool> is-comic;
+    in property <bool> fixed-page;
+    in property <bool> current-bookmarked;
+    in property <bool> mobile-mode;
+    in property <string> title-id;
+    in property <length> inset-top;
+    in property <length> inset-bottom;
+    in-out property <int> index;
+    in-out property <bool> loading;
+    in-out property <string> message;
+    in-out property <int> view-mode;
+    in-out property <int> panel;
+    in-out property <bool> controls-visible;
+    in-out property <float> zoom: 1.0;
+    in-out property <string> search-query;
+    in-out property <float> font-size;
+    in-out property <int> theme;
+    in-out property <float> margin;
+    in-out property <float> line-spacing;
+
+    callback closed;
+    callback page-selected(int);
+    callback search-requested(string);
+    callback bookmark-toggled(string, string, string);
+    callback preferences-changed(float, int, float, float);
+    callback page-number-requested(string);
+    callback focus-requested;
+
+    property <color> paper: root.theme == 2 ? #f7f4ec : root.theme == 1 ? #f1e2c2 : #0b0c0f;
+    property <color> ink: root.theme == 0 ? #e4e7ef : #33291c;
+    property <bool> double-page: root.is-comic && root.view-mode == 4;
+    property <int> step: root.double-page ? 2 : 1;
+
+    // Stanje animacija i pokreta.
+    property <length> pan-x;
+    property <length> pan-y;
+    property <length> text-y;
+    property <length> shift;
+    property <length> shift-target;
+    property <length> velocity-x;
+    property <length> velocity-y;
+    property <bool> dragging;
+    property <bool> pinching;
+    property <bool> ignore-tap;
+    property <bool> tap-pending;
+    property <length> tap-x;
+    property <length> tap-y;
+    property <int> direction: 1;
+    property <bool> slow-loading;
+    property <float> scrub: -1;
+    property <string> goto-value;
+
+    function reset-view() {
+        root.pan-x = 0px;
+        root.pan-y = 0px;
+        root.text-y = 0px;
+        root.velocity-x = 0px;
+        root.velocity-y = 0px;
+    }
+
+    public function go-to(target: int) {
+        if (!root.loading && target >= 0 && target < root.pages.length && target != root.index) {
+            root.direction = target > root.index ? 1 : -1;
+            root.shift-target = -root.direction * root.width * 0.22;
+            root.index = target;
+            root.loading = true;
+            root.message = "Loading page…";
+            root.page-selected(target);
+        }
+    }
+
+    public function next-page() {
+        if (root.index + root.step < root.pages.length) {
+            root.go-to(root.index + root.step);
+        } else {
+            root.shift-target = 0px;
+        }
+    }
+
+    public function previous-page() {
+        if (root.index > 0) {
+            root.go-to(max(0, root.index - root.step));
+        } else {
+            root.shift-target = 0px;
+        }
+    }
+
+    function toggle-panel(target: int) {
+        root.panel = root.panel == target ? 0 : target;
+        root.focus-requested();
+    }
+
+    changed page-serial => {
+        root.reset-view();
+        root.shift = root.direction * root.width * 0.22;
+        root.shift-target = 0px;
+    }
+    changed loading => {
+        if (!root.loading) {
+            root.shift-target = 0px;
+        }
+        root.slow-loading = false;
+    }
+    changed view-mode => {
+        root.zoom = 1.0;
+        root.reset-view();
+    }
+    changed title-id => {
+        root.reset-view();
+        root.shift = 0px;
+        root.shift-target = 0px;
+        root.direction = 1;
+        root.tap-pending = false;
+    }
+
+    Timer {
+        interval: 250ms;
+        running: root.loading && root.pages.length > 0;
+        triggered => { root.slow-loading = true; }
+    }
+
+    // Glatko približavanje stranice ciljnom položaju.
+    Timer {
+        interval: 16ms;
+        running: !root.dragging && root.shift != root.shift-target;
+        triggered => {
+            root.shift += (root.shift-target - root.shift) * 0.28;
+            if (abs((root.shift - root.shift-target) / 1px) < 0.5) {
+                root.shift = root.shift-target;
+            }
+        }
+    }
+
+    // Kontrole se same sklone nakon otvaranja.
+    Timer {
+        interval: 3s;
+        running: root.controls-visible && root.panel == 0 && root.pages.length > 0 && root.scrub < 0;
+        triggered => { root.controls-visible = false; }
+    }
+
+    Rectangle { background: root.paper; }
+
+    content := Rectangle {
+        clip: true;
+
+        private property <float> aspect: root.fixed-page && root.blocks.length > 0
+            ? root.blocks[0].pixel-width / max(root.blocks[0].pixel-height, 1)
+            : 1;
+        private property <float> second-aspect: root.secondary-blocks.length > 0
+            ? root.secondary-blocks[0].pixel-width / max(root.secondary-blocks[0].pixel-height, 1)
+            : self.aspect;
+        private property <length> half: max(1px, (self.width - 6px) / 2);
+        private property <length> base-width: !root.fixed-page || root.blocks.length == 0
+            ? self.width
+            : root.view-mode == 0 ? min(self.width, self.height * self.aspect)
+            : root.view-mode == 1 ? self.width
+            : root.view-mode == 3 ? self.height * self.aspect
+            : root.view-mode == 4 ? self.width
+            : root.blocks[0].pixel-width * 1px;
+        private property <length> base-height: root.view-mode == 4
+            ? max(self.half / self.aspect, self.half / self.second-aspect)
+            : self.base-width / max(self.aspect, 0.01);
+        property <length> page-width: self.base-width * root.zoom;
+        property <length> page-height: self.base-height * root.zoom;
+        property <length> min-x: min(0px, self.width - self.page-width);
+        property <length> min-y: min(0px, self.height - self.page-height);
+        property <length> text-min-y: min(0px, reflow.visible-height - reflow.content-height);
+        // Uvijek u dozvoljenim granicama, i nakon rotacije ili promjene zuma.
+        property <length> offset-x: clamp(root.pan-x, self.min-x, 0px);
+        property <length> offset-y: clamp(root.pan-y, self.min-y, 0px);
+
+        function set-zoom(value: float, center-x: length, center-y: length, from-zoom: float, from-x: length, from-y: length) {
+            root.zoom = clamp(value, 1.0, 5.0);
+            // Tačka ispod prstiju ostaje na mjestu.
+            root.pan-x = clamp(center-x - (center-x - from-x) * (root.zoom / from-zoom), min(0px, self.width - self.base-width * root.zoom), 0px);
+            root.pan-y = clamp(center-y - (center-y - from-y) * (root.zoom / from-zoom), min(0px, self.height - self.base-height * root.zoom), 0px);
+        }
+
+        function scroll-by(dx: length, dy: length) {
+            if (root.fixed-page) {
+                root.pan-x = clamp(self.offset-x + dx, self.min-x, 0px);
+                root.pan-y = clamp(self.offset-y + dy, self.min-y, 0px);
+            } else {
+                root.text-y = clamp(root.text-y + dy, self.text-min-y, 0px);
+            }
+        }
+
+        function tap(x: length, y: length) {
+            if (root.zoom <= 1.0 && x < self.width * 0.28) {
+                root.previous-page();
+            } else if (root.zoom <= 1.0 && x > self.width * 0.72) {
+                root.next-page();
+            } else {
+                root.controls-visible = !root.controls-visible;
+            }
+        }
+
+        // Inercija nakon puštanja prsta.
+        Timer {
+            interval: 16ms;
+            running: !root.dragging && (root.velocity-x != 0px || root.velocity-y != 0px);
+            triggered => {
+                content.scroll-by(root.velocity-x, root.velocity-y);
+                root.velocity-x *= 0.92;
+                root.velocity-y *= 0.92;
+                if (abs(root.velocity-x / 1px) < 0.4) { root.velocity-x = 0px; }
+                if (abs(root.velocity-y / 1px) < 0.4) { root.velocity-y = 0px; }
+            }
+        }
+
+        // Čeka drugi dodir prije nego što izvrši jednostruki.
+        double-tap := Timer {
+            interval: 250ms;
+            running: root.tap-pending;
+            triggered => {
+                root.tap-pending = false;
+                content.tap(root.tap-x, root.tap-y);
+            }
+        }
+
+        Timer {
+            interval: 300ms;
+            running: root.ignore-tap && !root.pinching;
+            triggered => { root.ignore-tap = false; }
+        }
+
+        pinch := ScaleRotateGestureHandler {
+            enabled: root.fixed-page && !root.loading;
+            property <float> from-zoom: 1;
+            property <length> from-x;
+            property <length> from-y;
+            started => {
+                self.from-zoom = root.zoom;
+                self.from-x = content.offset-x;
+                self.from-y = content.offset-y;
+                root.pinching = true;
+                root.ignore-tap = true;
+                root.tap-pending = false;
+                root.velocity-x = 0px;
+                root.velocity-y = 0px;
+                root.shift-target = 0px;
+            }
+            updated => {
+                content.set-zoom(self.from-zoom * self.scale, self.center.x, self.center.y, self.from-zoom, self.from-x, self.from-y);
+            }
+            ended => { root.pinching = false; }
+            cancelled => { root.pinching = false; }
+
+            Rectangle {
+                if root.fixed-page && root.blocks.length > 0: Rectangle {
+                    x: root.shift;
+                    opacity: 1 - min(0.65, abs(self.x / 1px) / max(1, content.width / 1px));
+
+                    if !root.double-page: Image {
+                        x: content.page-width < content.width ? (content.width - self.width) / 2 : content.offset-x;
+                        y: content.page-height < content.height ? (content.height - self.height) / 2 : content.offset-y;
+                        width: content.page-width;
+                        height: content.page-height;
+                        source: root.blocks[0].picture;
+                        image-fit: contain;
+                    }
+                    if root.double-page: Rectangle {
+                        x: content.offset-x;
+                        y: content.page-height < content.height ? (content.height - self.height) / 2 : content.offset-y;
+                        width: content.page-width;
+                        height: content.page-height;
+                        Image {
+                            x: 0;
+                            width: (parent.width - 6px) / 2;
+                            height: self.width / max(content.aspect, 0.01);
+                            y: 0;
+                            source: root.blocks[0].picture;
+                        }
+                        if root.secondary-blocks.length > 0: Image {
+                            x: (parent.width + 6px) / 2;
+                            y: 0;
+                            width: (parent.width - 6px) / 2;
+                            height: self.width / max(content.second-aspect, 0.01);
+                            source: root.secondary-blocks[0].picture;
+                        }
+                    }
+                }
+
+                reflow := ListView {
+                    x: max(12px, root.margin * 1px) + root.shift;
+                    y: root.inset-top + 64px;
+                    width: parent.width - 2 * max(12px, root.margin * 1px);
+                    height: parent.height - root.inset-top - root.inset-bottom - 76px;
+                    visible: !root.fixed-page;
+                    content-y <=> root.text-y;
+                    for block in root.blocks: ContentBlock {
+                        block: block;
+                        font-size: root.font-size;
+                        line-spacing: root.line-spacing;
+                        text-color: root.ink;
+                    }
+                }
+
+                gestures := TouchArea {
+                    property <length> start-x;
+                    property <length> start-y;
+                    property <length> last-x;
+                    property <length> last-y;
+                    property <bool> moved-far;
+                    property <bool> stopped-scroll;
+
+                    moved => {
+                        if (root.pinching || root.ignore-tap) {
+                            return;
+                        }
+                        if (abs((self.mouse-x - self.pressed-x) / 1px) > 10 || abs((self.mouse-y - self.pressed-y) / 1px) > 10) {
+                            self.moved-far = true;
+                            root.dragging = true;
+                        }
+                        if (!self.moved-far) {
+                            return;
+                        }
+                        root.velocity-x = self.mouse-x - self.last-x;
+                        root.velocity-y = self.mouse-y - self.last-y;
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                        if (root.fixed-page) {
+                            root.pan-x = clamp(self.start-x + self.mouse-x - self.pressed-x, content.min-x, 0px);
+                            root.pan-y = clamp(self.start-y + self.mouse-y - self.pressed-y, content.min-y, 0px);
+                        } else {
+                            root.text-y = clamp(self.start-y + self.mouse-y - self.pressed-y, content.text-min-y, 0px);
+                        }
+                        // Višak vodoravnog povlačenja pomjera cijelu stranicu.
+                        if (abs((self.mouse-x - self.pressed-x) / 1px) > abs((self.mouse-y - self.pressed-y) / 1px) && !root.loading) {
+                            root.shift = self.start-x + self.mouse-x - self.pressed-x
+                                - (root.fixed-page ? clamp(self.start-x + self.mouse-x - self.pressed-x, content.min-x, 0px) : 0px);
+                            root.shift-target = 0px;
+                        }
+                    }
+
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) {
+                            self.stopped-scroll = root.velocity-x != 0px || root.velocity-y != 0px;
+                            root.velocity-x = 0px;
+                            root.velocity-y = 0px;
+                            self.moved-far = false;
+                            self.start-x = content.offset-x;
+                            self.start-y = root.fixed-page ? content.offset-y : root.text-y;
+                            self.last-x = self.mouse-x;
+                            self.last-y = self.mouse-y;
+                        } else if (event.kind == PointerEventKind.cancel) {
+                            root.dragging = false;
+                            root.velocity-x = 0px;
+                            root.velocity-y = 0px;
+                            root.shift-target = 0px;
+                        } else if (event.kind == PointerEventKind.up) {
+                            root.dragging = false;
+                            if (root.pinching || root.ignore-tap) {
+                                return;
+                            }
+                            if (self.moved-far) {
+                                if (root.shift != 0px) {
+                                    root.velocity-x = 0px;
+                                    root.velocity-y = 0px;
+                                    if (root.shift < -min(80px, self.width * 0.18)) {
+                                        root.next-page();
+                                    } else if (root.shift > min(80px, self.width * 0.18)) {
+                                        root.previous-page();
+                                    }
+                                } else if (root.zoom <= 1.0 && self.mouse-y - self.pressed-y < -60px
+                                    && self.start-y <= (root.fixed-page ? content.min-y : content.text-min-y)) {
+                                    root.next-page();
+                                } else if (root.zoom <= 1.0 && self.mouse-y - self.pressed-y > 60px && self.start-y >= 0px) {
+                                    root.previous-page();
+                                }
+                                return;
+                            }
+                            root.velocity-x = 0px;
+                            root.velocity-y = 0px;
+                            if (self.stopped-scroll) {
+                                return;
+                            }
+                            if (root.tap-pending) {
+                                root.tap-pending = false;
+                                if (root.fixed-page) {
+                                    content.set-zoom(root.zoom > 1.0 ? 1.0 : 2.5, self.mouse-x, self.mouse-y, root.zoom, content.offset-x, content.offset-y);
+                                }
+                            } else if (root.zoom <= 1.0 && (self.mouse-x < self.width * 0.28 || self.mouse-x > self.width * 0.72)) {
+                                content.tap(self.mouse-x, self.mouse-y);
+                            } else {
+                                root.tap-x = self.mouse-x;
+                                root.tap-y = self.mouse-y;
+                                root.tap-pending = true;
+                            }
+                        }
+                    }
+
+                    scroll-event(event) => {
+                        if (event.modifiers.control && root.fixed-page) {
+                            content.set-zoom(root.zoom * (event.delta-y > 0px ? 1.15 : 0.87), self.mouse-x, self.mouse-y, root.zoom, content.offset-x, content.offset-y);
+                            return accept;
+                        }
+                        if (!root.fixed-page) {
+                            return reject;
+                        }
+                        if (event.delta-y < 0px && content.offset-y <= content.min-y) {
+                            root.next-page();
+                        } else if (event.delta-y > 0px && content.offset-y >= 0px) {
+                            root.previous-page();
+                        } else {
+                            content.scroll-by(event.delta-x, event.delta-y);
+                        }
+                        return accept;
+                    }
+                }
+            }
+        }
+    }
+
+    // Poruka o učitavanju ili grešci.
+    if root.pages.length == 0 || root.slow-loading || (!root.loading && root.message != ""): Rectangle {
+        width: min(parent.width - 32px, note.preferred-width + 40px);
+        height: 44px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 22px;
+        background: Theme.overlay;
+        note := Text {
+            width: parent.width - 24px;
+            height: parent.height;
+            text: root.message;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    property <float> chrome: root.controls-visible || root.pages.length == 0 ? 1 : 0;
+    animate chrome { duration: Theme.medium; easing: ease-out; }
+
+    top-bar := Rectangle {
+        visible: root.chrome > 0;
+        opacity: root.chrome;
+        height: 60px + root.inset-top;
+        y: -self.height * (1 - root.chrome);
+        background: Theme.overlay;
+        TouchArea { }
+
+        HorizontalLayout {
+            y: root.inset-top + 6px;
+            height: 48px;
+            padding-left: 6px;
+            padding-right: 6px;
+
+            IconButton {
+                icon: @image-url("../assets/icons/back.svg");
+                clicked => { root.closed(); }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                padding-left: 4px;
+                Text {
+                    text: root.book-title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                if root.pages.length > 0 && root.pages[root.index].heading != "": Text {
+                    text: root.pages[root.index].heading;
+                    color: Theme.text-dim;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+            }
+            if !root.is-comic: IconButton {
+                icon: @image-url("../assets/icons/search.svg");
+                active: root.panel == 2;
+                clicked => { root.toggle-panel(2); }
+            }
+            IconButton {
+                icon: root.current-bookmarked
+                    ? @image-url("../assets/icons/bookmark-filled.svg")
+                    : @image-url("../assets/icons/bookmark.svg");
+                active: root.current-bookmarked;
+                enabled: root.pages.length > 0;
+                clicked => {
+                    root.bookmark-toggled(
+                        root.title-id,
+                        root.pages[root.index].locator,
+                        root.pages[root.index].heading == "" ? "Page " + (root.index + 1) : root.pages[root.index].heading
+                    );
+                }
+            }
+            IconButton {
+                icon: @image-url("../assets/icons/more.svg");
+                active: root.panel == 6;
+                clicked => { root.toggle-panel(6); }
+            }
+        }
+    }
+
+    if root.pages.length > 0: Rectangle {
+        visible: root.chrome > 0;
+        opacity: root.chrome;
+        height: 68px + root.inset-bottom;
+        y: parent.height - self.height * root.chrome;
+        background: Theme.overlay;
+        TouchArea { }
+
+        IconButton {
+            x: 4px;
+            y: 10px;
+            icon: @image-url("../assets/icons/prev.svg");
+            enabled: !root.loading && root.index > 0;
+            clicked => { root.previous-page(); }
+        }
+
+        slider := Rectangle {
+            x: 60px;
+            y: 6px;
+            width: parent.width - 120px;
+            height: 56px;
+
+            property <float> fraction: root.scrub >= 0 ? root.scrub
+                : root.pages.length > 1 ? root.index / (root.pages.length - 1) : 0;
+
+            Text {
+                height: 20px;
+                width: parent.width;
+                text: (root.scrub >= 0
+                    ? round(root.scrub * (root.pages.length - 1)) + 1
+                    : root.index + 1)
+                    + (root.scrub < 0 && root.double-page && root.index + 1 < root.pages.length ? "–" + (root.index + 2) : "")
+                    + " / " + root.pages.length;
+                color: root.scrub >= 0 ? Theme.accent : Theme.text-dim;
+                font-size: 12px;
+                font-weight: 600;
+                horizontal-alignment: center;
+                TouchArea {
+                    clicked => { root.goto-value = ""; root.panel = 7; }
+                }
+            }
+            Rectangle {
+                y: 36px;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.line;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * slider.fraction;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+            Rectangle {
+                x: slider.fraction * slider.width - self.width / 2;
+                y: 38px - self.height / 2;
+                width: root.scrub >= 0 ? 22px : 14px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: Theme.accent;
+                animate width { duration: Theme.fast; }
+            }
+            TouchArea {
+                y: 20px;
+                height: 36px;
+                enabled: !root.loading;
+                moved => { root.scrub = clamp(self.mouse-x / self.width, 0, 1); }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        root.scrub = clamp(self.mouse-x / self.width, 0, 1);
+                    } else if (event.kind == PointerEventKind.up && root.scrub >= 0) {
+                        root.go-to(round(root.scrub * (root.pages.length - 1)));
+                        root.scrub = -1;
+                    } else if (event.kind == PointerEventKind.cancel) {
+                        root.scrub = -1;
+                    }
+                }
+            }
+        }
+
+        IconButton {
+            x: parent.width - 52px;
+            y: 10px;
+            icon: @image-url("../assets/icons/next.svg");
+            enabled: !root.loading && root.index + root.step < root.pages.length;
+            clicked => { root.next-page(); }
+        }
+    }
+
+    // Meni čitača.
+    Sheet {
+        open: root.panel == 6;
+        title: "Reading";
+        bottom-inset: root.inset-bottom;
+        content-height: root.is-comic ? 6 * 52px : root.fixed-page ? 5 * 52px : 3 * 52px;
+        dismissed => { root.panel = 0; root.focus-requested(); }
+
+        VerticalLayout {
+            alignment: start;
+            if !root.is-comic: ActionRow {
+                icon: @image-url("../assets/icons/contents.svg");
+                label: "Contents";
+                clicked => { root.panel = 1; }
+            }
+            ActionRow {
+                icon: @image-url("../assets/icons/saved.svg");
+                label: "Bookmarks";
+                clicked => { root.panel = 3; }
+            }
+            if !root.is-comic && !root.fixed-page: ActionRow {
+                icon: @image-url("../assets/icons/text.svg");
+                label: "Text and theme";
+                clicked => { root.panel = 4; }
+            }
+            if root.fixed-page: ActionRow {
+                icon: @image-url("../assets/icons/fit-page.svg");
+                label: "Fit page";
+                selected: root.view-mode == 0;
+                clicked => { root.view-mode = 0; root.panel = 0; }
+            }
+            if root.fixed-page: ActionRow {
+                icon: @image-url("../assets/icons/fit-width.svg");
+                label: "Fit width";
+                selected: root.view-mode == 1;
+                clicked => { root.view-mode = 1; root.panel = 0; }
+            }
+            if root.fixed-page: ActionRow {
+                icon: @image-url("../assets/icons/fit-height.svg");
+                label: "Fit height";
+                selected: root.view-mode == 3;
+                clicked => { root.view-mode = 3; root.panel = 0; }
+            }
+            if root.is-comic: ActionRow {
+                icon: @image-url("../assets/icons/two-pages.svg");
+                label: "Two pages";
+                selected: root.view-mode == 4;
+                clicked => { root.view-mode = 4; root.panel = 0; }
+            }
+            if root.fixed-page && !root.is-comic: ActionRow {
+                icon: @image-url("../assets/icons/view.svg");
+                label: "Original size";
+                selected: root.view-mode == 2;
+                clicked => { root.view-mode = 2; root.panel = 0; }
+            }
+        }
+    }
+
+    Sheet {
+        open: root.panel == 1 || root.panel == 3;
+        title: root.panel == 3 ? "Bookmarks" : "Contents";
+        bottom-inset: root.inset-bottom;
+        content-height: root.height * 0.6;
+        dismissed => { root.panel = 0; root.focus-requested(); }
+
+        if root.panel == 1: ListView {
+            for item in root.toc-items: ActionRow {
+                label: item.label;
+                detail: item.detail;
+                clicked => { root.panel = 0; root.go-to(item.page-index); }
+            }
+        }
+        if root.panel == 3: ListView {
+            for item in root.bookmark-items: ActionRow {
+                label: item.label;
+                detail: item.detail;
+                clicked => { root.panel = 0; root.go-to(item.page-index); }
+            }
+        }
+        if (root.panel == 3 && root.bookmark-items.length == 0) || (root.panel == 1 && root.toc-items.length == 0): Text {
+            text: root.panel == 3 ? "No bookmarks yet" : "No contents available";
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    Sheet {
+        open: root.panel == 2;
+        title: "Search";
+        bottom-inset: root.inset-bottom;
+        content-height: root.height * 0.7;
+        dismissed => { root.panel = 0; root.focus-requested(); }
+
+        if root.panel == 2: VerticalLayout {
+            spacing: 8px;
+            padding-left: 8px;
+            padding-right: 8px;
+            LineEdit {
+                height: 44px;
+                placeholder-text: "Search this book or text file";
+                text <=> root.search-query;
+                edited(value) => { root.search-requested(value); }
+            }
+            ListView {
+                for item in root.search-items: ActionRow {
+                    label: item.label;
+                    detail: item.detail;
+                    clicked => { root.panel = 0; root.focus-requested(); root.go-to(item.page-index); }
+                }
+            }
+        }
+    }
+
+    Sheet {
+        open: root.panel == 4;
+        title: "Text and theme";
+        bottom-inset: root.inset-bottom;
+        content-height: 3 * 56px + 64px;
+        dismissed => { root.panel = 0; root.focus-requested(); }
+
+        VerticalLayout {
+            alignment: start;
+            Stepper {
+                label: "Text size";
+                value: round(root.font-size);
+                less => { root.font-size = max(12, root.font-size - 1); root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+                more => { root.font-size = min(32, root.font-size + 1); root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+            }
+            Stepper {
+                label: "Margins";
+                value: round(root.margin);
+                less => { root.margin = max(0, root.margin - 4); root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+                more => { root.margin = min(72, root.margin + 4); root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+            }
+            Stepper {
+                label: "Line spacing";
+                value: round(root.line-spacing * 10) / 10;
+                less => { root.line-spacing = max(1, root.line-spacing - 0.1); root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+                more => { root.line-spacing = min(2, root.line-spacing + 0.1); root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+            }
+            HorizontalLayout {
+                padding: 8px;
+                spacing: 8px;
+                for name[i] in ["Dark", "Sepia", "Light"]: PillButton {
+                    label: name;
+                    primary: root.theme == i;
+                    clicked => { root.theme = i; root.preferences-changed(root.font-size, root.theme, root.margin, root.line-spacing); }
+                }
+            }
+        }
+    }
+
+    // Skok na stranicu; polje je pri vrhu da ga tastatura ne prekrije.
+    if root.panel == 7: Rectangle {
+        background: Theme.scrim;
+        TouchArea { clicked => { root.panel = 0; root.focus-requested(); } }
+        Rectangle {
+            width: min(parent.width - 32px, 360px);
+            height: 128px;
+            y: root.inset-top + 72px;
+            border-radius: Theme.radius;
+            background: Theme.surface;
+            TouchArea { }
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                LineEdit {
+                    input-type: number;
+                    placeholder-text: "Go to page 1–" + root.pages.length;
+                    text <=> root.goto-value;
+                    accepted => {
+                        root.panel = 0;
+                        root.focus-requested();
+                        root.page-number-requested(root.goto-value);
+                    }
+                }
+                PillButton {
+                    label: "Go";
+                    primary: true;
+                    clicked => {
+                        root.panel = 0;
+                        root.focus-requested();
+                        root.page-number-requested(root.goto-value);
+                    }
+                }
+            }
+        }
+    }
+}
