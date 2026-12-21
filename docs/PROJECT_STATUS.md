@@ -261,6 +261,17 @@ Status: završeno (`0.13.0`)
 - [x] Windows izvršni fajl sadrži ugrađenu ikonicu, a paket uključuje instalaciju i deinstalaciju bez administratorskih prava.
 - [x] Pripremljeni su potpisani Android APK, provjereni Linux paket i strukturalno provjeren Windows x86-64 paket.
 
+## Faza 14 — redizajn interfejsa
+
+Status: završeno (`0.14.0`)
+
+- [x] Interfejs je podijeljen na temu, komponente, biblioteku i čitač u `ui/`.
+- [x] Mreža biblioteke prilagođava se širini (2–6 kolona) i ima karticu "Continue reading".
+- [x] Čitač preko cijelog ekrana: dodirne zone, prevlačenje, pinch i dupli dodir, klizač kroz stranice i donji paneli.
+- [x] Obrađeni su sistemsko dugme "nazad" i prečice na tastaturi.
+- [x] Svih 32 regresionih testova prolazi.
+- [ ] Provjeriti novi interfejs na stvarnom Android uređaju i na Windows instalaciji.
+
 ## Planirano za naredni rad
 
 - [ ] Testirati direktni SAF uvoz i otvaranje CBZ, CBR, EPUB i TXT dokumenata na stvarnom Android uređaju.
