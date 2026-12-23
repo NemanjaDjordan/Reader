@@ -28,6 +28,11 @@ A redesigned interface on Linux, Windows and Android.
 - Desktop keys: arrows, Page Up/Down and Space turn pages, Esc goes back,
   F toggles full screen
 
+### Fixed
+
+- The Linux launcher now works when started through the `reader` shortcut
+  created by `Install-Reader.sh` (it previously could not find the program).
+
 ### Upgrading
 
 **Android:** this APK is signed with a different development key than the APK
